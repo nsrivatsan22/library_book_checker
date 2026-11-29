@@ -1,72 +1,104 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Library Book Search</title>
-    <!-- We're using Tailwind CSS for styling. -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        /* Using Inter font for a clean look */
-        body {
-            font-family: "Inter", sans-serif;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library Book Checker</title>
+  <meta name="description" content="Check Santa Clara County Library availability for every edition of a book.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=DM+Serif+Display&display=swap" rel="stylesheet">
+  <script>
+    // Set theme before paint to avoid a flash.
+    const saved = localStorage.getItem('theme');
+    if (saved === 'dark' || (!saved && matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --text: #0f172a; --muted: #64748b;
+      --accent: #2563eb; --accent-hover: #1d4ed8; --ring: rgba(37, 99, 235, .35);
+      --ok-bg: #dcfce7; --ok-fg: #166534; --wait-bg: #fef3c7; --wait-fg: #92400e;
+      --info-bg: #e0e7ff; --info-fg: #3730a3; --err: #b91c1c;
+    }
+    .dark {
+      --bg: #020617; --card: #0f172a; --border: #1e293b; --text: #f1f5f9; --muted: #94a3b8;
+      --accent: #60a5fa; --accent-hover: #93c5fd; --ring: rgba(96, 165, 250, .4);
+      --ok-bg: #052e16; --ok-fg: #86efac; --wait-bg: #451a03; --wait-fg: #fcd34d;
+      --info-bg: #1e1b4b; --info-fg: #a5b4fc; --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+      font: 16px/1.5 "DM Sans", system-ui, sans-serif;
+    }
+    main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+    header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+    h1 { font: 2.25rem/1.1 "DM Serif Display", Georgia, serif; margin: 0 0 .5rem; }
+    .lede { color: var(--muted); margin: 0 0 2rem; }
+    #theme-toggle {
+      background: none; border: 1px solid var(--border); color: var(--muted); border-radius: .5rem;
+      width: 2.25rem; height: 2.25rem; cursor: pointer; font-size: 1rem; flex-shrink: 0;
+    }
+    form { display: flex; gap: .5rem; }
+    input, button.primary { font: inherit; border-radius: .5rem; padding: .625rem 1rem; }
+    input {
+      flex: 1; min-width: 0; background: var(--card); color: var(--text); border: 1px solid var(--border);
+    }
+    input:focus, button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+    button.primary {
+      border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
+    }
+    .dark button.primary { color: #020617; }
+    button.primary:hover { background: var(--accent-hover); }
+    button.primary:disabled { opacity: .6; cursor: progress; }
+    #summary { margin: 1.5rem 0 .75rem; color: var(--muted); min-height: 1.5rem; }
+    #summary.error { color: var(--err); }
+    #summary a, .card a { color: var(--accent); }
+    ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
+    .card {
+      display: flex; gap: 1rem; background: var(--card); border: 1px solid var(--border);
+      border-radius: .75rem; padding: 1rem;
+    }
+    .card img, .card .noimg {
+      width: 3.5rem; height: 5.25rem; object-fit: cover; border-radius: .25rem; flex-shrink: 0;
+      background: var(--border);
+    }
+    .card h2 { font-size: 1rem; font-weight: 600; margin: 0; }
+    .meta { color: var(--muted); font-size: .875rem; margin: .125rem 0 .5rem; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; font-size: .875rem; }
+    .badge { border-radius: 999px; padding: .125rem .625rem; font-weight: 600; font-size: .75rem; }
+    .available { background: var(--ok-bg); color: var(--ok-fg); }
+    .unavailable { background: var(--wait-bg); color: var(--wait-fg); }
+    .on_order, .unknown { background: var(--info-bg); color: var(--info-fg); }
+    .spinner {
+      display: inline-block; width: 1em; height: 1em; vertical-align: -.15em; margin-right: .5rem;
+      border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 30rem) { form { flex-direction: column; } }
+  </style>
 </head>
-<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Library Book Checker</h1>
+        <p class="lede">See which editions of a book Santa Clara County Library has on the shelf right now.</p>
+      </div>
+      <button id="theme-toggle" type="button" aria-label="Toggle dark mode">◐</button>
+    </header>
 
-    <div class="w-full max-w-md bg-white rounded-xl shadow-lg p-6 md:p-8">
-        
-        <h1 class="text-2xl font-bold text-gray-800 text-center mb-4">
-            Library Book Checker
-        </h1>
-        <p class="text-center text-gray-600 mb-6">
-            Enter a book title to check its availability.
-        </p>
+    <form id="search-form" role="search">
+      <input id="q" name="q" type="search" aria-label="Book title" placeholder="e.g., The Great Gatsby" maxlength="200" required autocomplete="off">
+      <button id="search-button" class="primary" type="submit">Search</button>
+    </form>
 
-        <!-- Search Form -->
-        <form id="search-form" class="space-y-4">
-            <div>
-                <label for="book-title" class="sr-only">Book Title</label>
-                <input 
-                    type="text" 
-                    id="book-title" 
-                    placeholder="e.g., The Great Gatsby"
-                    required
-                    class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
-                >
-            </div>
-            <button 
-                type="submit"
-                id="search-button"
-                class="w-full bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition duration-200"
-            >
-                Search
-            </button>
-        </form>
-
-        <!-- Results Area -->
-        <div id="results" class="mt-6 text-center" style="min-height: 50px;">
-            <!-- Loading spinner will be shown here -->
-            <div id="loading" class="hidden">
-                <svg class="animate-spin h-5 w-5 text-blue-600 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                  </svg>
-                <p class="text-gray-600 mt-2">Checking for you...</p>
-            </div>
-            <!-- Status message will be shown here -->
-            <p id="status-message" class="text-lg font-medium"></p>
-            <a id="result-link" href="#" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline hidden">
-                View on library website
-            </a>
-        </div>
-    </div>
-
-    <!-- Link to our front-end JavaScript -->
-    <!-- 🔴 THIS IS THE FIX 🔴 -->
-    <!-- We've changed "main.js" to "/main.js" to make it an absolute path. -->
-    <!-- This ensures it loads correctly with our Vercel routing rules. -->
-    <script src="/main.js"></script>
+    <p id="summary" aria-live="polite"></p>
+    <ul id="results"></ul>
+  </main>
+  <script type="module" src="/main.js"></script>
 </body>
 </html>

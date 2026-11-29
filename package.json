@@ -1,12 +1,14 @@
 {
-  "name": "library-book-checker-vercel",
-  "version": "1.0.0",
-  "description": "A web app to check library book availability.",
+  "name": "library-book-checker",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Check Santa Clara County Library availability for a book across every edition and format.",
   "type": "module",
-  "dependencies": {
-    "jsdom": "^24.0.0"
+  "engines": {
+    "node": ">=20"
   },
   "scripts": {
-    "start": "echo 'Run vercel dev to start'"
+    "dev": "vercel dev",
+    "test": "node --test"
   }
 }

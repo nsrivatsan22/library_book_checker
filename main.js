@@ -1,70 +1,121 @@
-// Get references to our HTML elements
 const form = document.getElementById('search-form');
-const titleInput = document.getElementById('book-title');
-const loadingSpinner = document.getElementById('loading');
-const statusMessage = document.getElementById('status-message');
-const resultLink = document.getElementById('result-link');
-const searchButton = document.getElementById('search-button');
+const input = document.getElementById('q');
+const button = document.getElementById('search-button');
+const summary = document.getElementById('summary');
+const list = document.getElementById('results');
 
-// Listen for the form to be submitted
-form.addEventListener('submit', function(event) {
-    event.preventDefault(); // Stop the form from reloading the page
-    const bookTitle = titleInput.value.trim();
-    if (bookTitle) {
-        searchForBook(bookTitle);
-    }
+const STATUS_LABELS = {
+  available: 'Available',
+  unavailable: 'All copies out',
+  on_order: 'On order',
+  unknown: 'Status unknown',
+};
+
+let inflight = null;
+
+document.getElementById('theme-toggle').addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('dark');
+  localStorage.setItem('theme', dark ? 'dark' : 'light');
 });
 
-async function searchForBook(title) {
-    // Show loading spinner and clear old results
-    loadingSpinner.classList.remove('hidden');
-    statusMessage.textContent = '';
-    statusMessage.className = 'text-lg font-medium';
-    resultLink.classList.add('hidden');
-    searchButton.disabled = true;
-    searchButton.textContent = 'Searching...';
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const query = input.value.trim();
+  if (query) search(query);
+});
 
-    try {
-        // --- THIS IS THE BIG CHANGE ---
-        // Instead of fetching the library, we fetch OUR OWN API.
-        // We send the book title as a query parameter.
-        const response = await fetch(`/api/search?bookTitle=${encodeURIComponent(title)}`);
-        
-        if (!response.ok) {
-            throw new Error(`Server error: ${response.status}`);
-        }
+// Support shareable links like /?q=dune and the back button.
+window.addEventListener('popstate', () => loadFromUrl());
+loadFromUrl();
 
-        // Our API will send back a JSON response
-        const data = await response.json();
+function loadFromUrl() {
+  const q = new URLSearchParams(location.search).get('q');
+  if (q) {
+    input.value = q;
+    search(q, { pushState: false });
+  }
+}
 
-        if (data.error) {
-            throw new Error(data.error);
-        }
+async function search(query, { pushState = true } = {}) {
+  // Cancel any earlier search so a slow response can't overwrite a newer one.
+  inflight?.abort();
+  const controller = (inflight = new AbortController());
 
-        // 4. We found the element! Check its text.
-        if (data.status === 'Available') {
-            statusMessage.textContent = `"${title}" is likely AVAILABLE!`;
-            statusMessage.classList.add('text-green-600');
-        } else if (data.status === 'Checked Out') {
-            statusMessage.textContent = `"${title}" is likely CHECKED OUT.`;
-            statusMessage.classList.add('text-yellow-700');
-        } else {
-            statusMessage.textContent = `"${title}" was not found or is unavailable.`;
-            statusMessage.classList.add('text-red-600');
-        }
+  if (pushState) history.pushState(null, '', `?q=${encodeURIComponent(query)}`);
+  setBusy(true);
+  summary.className = '';
+  summary.replaceChildren(el('span', { className: 'spinner' }), 'Checking the library…');
+  list.replaceChildren();
 
-        // The API also sends back the direct URL
-        resultLink.href = data.searchUrl;
-        resultLink.classList.remove('hidden');
-
-    } catch (error) {
-        console.error('Fetch Error:', error);
-        statusMessage.textContent = `Error: ${error.message}`;
-        statusMessage.classList.add('text-red-600');
-    } finally {
-        // Hide loading spinner and re-enable button
-        loadingSpinner.classList.add('hidden');
-        searchButton.disabled = false;
-        searchButton.textContent = 'Search';
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), { searchUrl: data.searchUrl });
+    render(query, data);
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    summary.className = 'error';
+    summary.replaceChildren(err.message, ' ');
+    if (err.searchUrl) summary.append(link(err.searchUrl, 'Search the library site directly'));
+  } finally {
+    if (inflight === controller) {
+      inflight = null;
+      setBusy(false);
     }
+  }
+}
+
+function render(query, { items, total, searchUrl }) {
+  if (!items.length) {
+    summary.replaceChildren(`No matches for “${query}”. `, link(searchUrl, 'Try on the library site'));
+    return;
+  }
+  const onShelf = items.filter((i) => i.status === 'available').length;
+  summary.replaceChildren(
+    `${onShelf} of ${items.length} edition${items.length === 1 ? '' : 's'} available now`,
+    total > items.length ? ` (showing first page of ${total} results) · ` : ' · ',
+    link(searchUrl, 'All results'),
+  );
+  list.replaceChildren(...items.map(card));
+}
+
+function card(item) {
+  const cover = item.cover
+    ? el('img', { src: item.cover, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' })
+    : el('div', { className: 'noimg' });
+
+  const meta = [item.authors.join('; '), item.format, item.year].filter(Boolean).join(' · ');
+
+  const details = [];
+  if (item.totalCopies > 0) details.push(`${item.availableCopies} of ${item.totalCopies} copies in`);
+  if (item.holds > 0) details.push(`${item.holds} hold${item.holds === 1 ? '' : 's'}`);
+
+  return el('li', { className: 'card' },
+    cover,
+    el('div', {},
+      el('h2', {}, item.subtitle ? `${item.title}: ${item.subtitle}` : item.title),
+      el('p', { className: 'meta' }, meta),
+      el('div', { className: 'row' },
+        el('span', { className: `badge ${item.status}` }, STATUS_LABELS[item.status] ?? STATUS_LABELS.unknown),
+        details.length ? el('span', {}, details.join(' · ')) : '',
+        link(item.url, item.status === 'available' ? 'View / place hold' : 'Place hold'),
+      ),
+    ),
+  );
+}
+
+function link(href, text) {
+  return el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+}
+
+// Tiny DOM helper: all text goes through text nodes, never innerHTML.
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function setBusy(busy) {
+  button.disabled = busy;
+  button.textContent = busy ? 'Searching…' : 'Search';
 }
