@@ -1,68 +1,47 @@
-/**
- * IMPORTANT: This file must be placed in a folder named `api`
- * Vercel automatically turns any file in the `/api` folder
- * into a serverless function (our backend proxy).
- *
- * This function will be available at YOUR_SITE.vercel.app/api/search
- */
+// Vercel serverless function: GET /api/search?q=<title>
+// Proxies the library search (the browser can't fetch it directly due to CORS)
+// and returns availability for every matching edition, not just the first hit.
+import { buildSearchUrl, parseSearchPage } from '../lib/bibliocommons.js';
 
-// We need the 'jsdom' package to parse HTML on the server.
-// We will add this to package.json so Vercel installs it.
-import { JSDOM } from 'jsdom';
+const MAX_QUERY_LENGTH = 200;
+const UPSTREAM_TIMEOUT_MS = 8000;
 
-// These are the same constants from our old script
-const SEARCH_URL_TEMPLATE = 'https://sccl.bibliocommons.com/v2/search?query={SEARCH_TERM}&searchType=keyword&f_FORMAT=EBOOK%7CBK&f_STATUS=LA%7C_online_';
-const AVAILABILITY_SELECTOR = '[data-key="availability-status-available"]';
-const AVAILABLE_TEXT = 'Available';
+export default async function handler(req, res) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
 
-// This is the main function that Vercel will run
-export default async function handler(request, response) {
-    // 1. Get the book title from the query parameters
-    const { bookTitle } = request.query;
+  // Accept the old `bookTitle` param so any bookmarked/old clients keep working.
+  const raw = req.query.q ?? req.query.bookTitle;
+  const query = typeof raw === 'string' ? raw.trim() : '';
+  if (!query) return res.status(400).json({ error: 'Enter a book title to search.' });
+  if (query.length > MAX_QUERY_LENGTH) {
+    return res.status(400).json({ error: `Search is limited to ${MAX_QUERY_LENGTH} characters.` });
+  }
 
-    if (!bookTitle) {
-        return response.status(400).json({ error: 'Missing bookTitle parameter' });
-    }
+  const searchUrl = buildSearchUrl(query);
 
-    try {
-        // 2. Build the *real* library search URL
-        const searchUrl = SEARCH_URL_TEMPLATE.replace('{SEARCH_TERM}', encodeURIComponent(bookTitle));
+  try {
+    const upstream = await fetch(searchUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (library-book-checker)', Accept: 'text/html' },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    if (!upstream.ok) throw new Error(`Library responded with ${upstream.status}`);
 
-        // 3. Fetch the library page (this works because it's a server!)
-        const libraryResponse = await fetch(searchUrl);
-        if (!libraryResponse.ok) {
-            throw new Error(`Library server responded with status: ${libraryResponse.status}`);
-        }
-        const htmlText = await libraryResponse.text();
+    const { total, items } = parseSearchPage(await upstream.text());
 
-        // 4. Parse the HTML using jsdom
-        const dom = new JSDOM(htmlText);
-        const doc = dom.window.document;
-
-        // 5. Find the status element (same logic as before)
-        const statusElement = doc.querySelector(AVAILABILITY_SELECTOR);
-        let status = 'Not Found'; // Default status
-
-        if (statusElement) {
-            const statusText = statusElement.textContent.trim();
-            if (statusText.includes(AVAILABLE_TEXT)) {
-                status = 'Available';
-            } else {
-                status = 'Checked Out';
-            }
-        }
-
-        // 6. Send a clean JSON response back to our front-end
-        response.status(200).json({
-            status: status,
-            searchUrl: searchUrl // Send the direct link
-        });
-
-    } catch (error) {
-        console.error('Scraping Error:', error.message);
-        response.status(500).json({ 
-            error: 'Failed to fetch or parse library data.',
-            details: error.message 
-        });
-    }
+    // Availability changes slowly; let Vercel's edge cache absorb repeat searches.
+    res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=600');
+    return res.status(200).json({ query, searchUrl, total, items });
+  } catch (err) {
+    const timedOut = err.name === 'TimeoutError';
+    console.error('search failed', { query, error: err.message });
+    return res.status(timedOut ? 504 : 502).json({
+      error: timedOut
+        ? 'The library website took too long to respond. Try again.'
+        : 'Could not read results from the library website.',
+      searchUrl,
+    });
+  }
 }
